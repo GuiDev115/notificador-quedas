@@ -1,9 +1,10 @@
 # Notificador de Quedas
-Módulo independente para envio de alertas de queda por e-mail, com opção de anexar a imagem capturada.
+Modulo independente para envio de alertas de queda por email (Gmail/SMTP) e Telegram, com opcao de anexar foto ou GIF.
 
 ## Requisitos
 - Python 3.9+
-- Servidor SMTP acessível (ex.: Gmail com app password, Outlook, SMTP interno)
+- Servidor SMTP acessivel (ex.: Gmail com app password, Outlook, SMTP interno)
+- Bot do Telegram (token + chat id)
 
 ## Instalação
 ```bash
@@ -13,47 +14,68 @@ pip install --upgrade pip
 # Este módulo usa apenas bibliotecas da stdlib; não há dependências extras.
 ```
 
-## Configuração de ambiente
-Defina as variáveis (pode usar `.env` + `source .env`):
+## Configuracao de ambiente
+Defina as variaveis (o script carrega `.env` automaticamente):
 ```
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=seu_usuario
 SMTP_PASSWORD=sua_senha_ou_app_password
 SMTP_USE_TLS=1
+SMTP_USE_SSL=0
 EMAIL_FROM=alertas@exemplo.com
 EMAIL_TO=destinatario@exemplo.com
+
+ENABLE_EMAIL=1
+ENABLE_TELEGRAM=1
+TELEGRAM_BOT_TOKEN=123456789:ABCDEF...
+TELEGRAM_CHAT_ID=123456789
+TELEGRAM_DISABLE_NOTIFICATION=0
 ```
 
+### Gmail (recomendado)
+- Ative 2FA na conta Google.
+- Gere um App Password e use em `SMTP_PASSWORD`.
+- Mantenha `SMTP_HOST=smtp.gmail.com` e `SMTP_PORT=587`.
+
+### Telegram
+- Crie o bot com o `@BotFather` e copie o token.
+- Descubra o `chat_id` abrindo `https://api.telegram.org/bot<SEU_TOKEN>/getUpdates` apos enviar uma mensagem ao bot.
+- Use esse valor em `TELEGRAM_CHAT_ID`.
+
 ## Uso manual
-Envio sem anexo:
+Envio sem anexo/midia:
 ```bash
 python send_alert.py --subject "Alerta de Queda" --body "Foi detectada uma queda. Verifique o idoso."
 ```
 
-Envio com imagem (por exemplo, frame salvo em `capturas_quedas/queda_*.jpg`):
+Envio com foto ou GIF (por exemplo, frame salvo em `capturas_quedas/queda_*.jpg`):
 ```bash
-python send_alert.py --image /home/guidev/Documentos/inovation-ufla/reconhecimento-queda/capturas_quedas/queda_20260327-085414-741792_1.jpg \
+python send_alert.py --media /home/guidev/Documentos/inovation-ufla/reconhecimento-queda/capturas_quedas/queda_20260327-085414-741792_1.jpg \
   --subject "Queda detectada" \
   --body "O sistema registrou uma queda. Anexo segue o frame da captura."
 ```
 
-- O e-mail agora inclui corpo HTML (tema escuro) e mantém versão texto plano + anexo.
+- O email inclui corpo HTML e versao texto plano.
+- No Telegram, foto usa `sendPhoto` e GIF usa `sendAnimation`.
+- Se a midia nao for imagem/GIF, o arquivo e enviado como documento no Telegram.
 
-## Integração com `fall_detection.py`
-- Após salvar o frame da queda, chame este script em um subprocesso ou importando a função `send_email`.
-- Exemplo rápido (subprocesso):
+## Integracao com `fall_detection.py`
+- Apos salvar o frame da queda, chame este script em um subprocesso.
+- Exemplo rapido (subprocesso):
 ```python
 import subprocess
 subprocess.run([
     "python", "../notificador-quedas/send_alert.py",
-    "--image", snapshot_path,
+    "--media", snapshot_path,
     "--subject", "Queda detectada",
     "--body", "Foi detectada uma queda. Verifique o idoso."
 ], check=True)
 ```
-- Garanta que as variáveis de ambiente SMTP estejam exportadas antes de executar o detector.
+- Garanta que as variaveis de ambiente estejam carregadas antes de executar o detector.
 
-## Observações
-- Para Gmail, use "App Password" em contas com 2FA. Login com senha comum pode falhar.
-- Se o provedor exigir SSL na porta 465, defina `SMTP_USE_TLS=0` e `SMTP_PORT=465`, ajustando o script para `smtplib.SMTP_SSL` se necessário.
+## Observacoes
+- Para Gmail, use App Password em contas com 2FA. Login com senha comum pode falhar.
+- Se quiser enviar so por um canal:
+  - Apenas email: `ENABLE_EMAIL=1` e `ENABLE_TELEGRAM=0`
+  - Apenas Telegram: `ENABLE_EMAIL=0` e `ENABLE_TELEGRAM=1`
