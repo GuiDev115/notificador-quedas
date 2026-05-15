@@ -1,81 +1,200 @@
 # Notificador de Quedas
-Modulo independente para envio de alertas de queda por email (Gmail/SMTP) e Telegram, com opcao de anexar foto ou GIF.
+
+Projeto para enviar alertas de queda por:
+- Email (SMTP/Gmail)
+- Telegram (bot)
+- Os dois canais ao mesmo tempo
+
+Suporta envio:
+- Sem midia
+- Com foto
+- Com GIF
+- Com video
+
+## Como funciona
+
+O script principal `send_alert.py`:
+1. Carrega variaveis do arquivo `.env` automaticamente.
+2. Monta a mensagem de alerta com `--subject` e `--body`.
+3. Se `--media` for informado, anexa a midia no email e no Telegram.
+4. Envia nos canais habilitados pelas flags:
+   - `ENABLE_EMAIL=1`
+   - `ENABLE_TELEGRAM=1`
+
+No Telegram, o tipo da midia e escolhido automaticamente:
+- `.gif` -> `sendAnimation`
+- `video/*` -> `sendVideo`
+- `image/*` -> `sendPhoto`
+- Outros -> `sendDocument`
 
 ## Requisitos
-- Python 3.9+
-- Servidor SMTP acessivel (ex.: Gmail com app password, Outlook, SMTP interno)
-- Bot do Telegram (token + chat id)
 
-## Instalação
+- Python 3.9+
+- Conta de email SMTP (Gmail recomendado com App Password)
+- Bot do Telegram com `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`
+
+## Instalacao
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-# Este módulo usa apenas bibliotecas da stdlib; não há dependências extras.
 ```
 
-## Configuracao de ambiente
-Defina as variaveis (o script carrega `.env` automaticamente):
-```
+Este projeto usa apenas bibliotecas da stdlib do Python.
+
+## Configuracao do .env
+
+Crie/edite o arquivo `.env` na raiz do projeto com:
+
+```env
+# SMTP / Email
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
-SMTP_USER=seu_usuario
-SMTP_PASSWORD=sua_senha_ou_app_password
+SMTP_USER=seu_email@gmail.com
+SMTP_PASSWORD=sua_app_password
 SMTP_USE_TLS=1
 SMTP_USE_SSL=0
-EMAIL_FROM=alertas@exemplo.com
-EMAIL_TO=destinatario@exemplo.com
+EMAIL_FROM=seu_email@gmail.com
+EMAIL_TO=destinatario@gmail.com
 
+# Canais
 ENABLE_EMAIL=1
 ENABLE_TELEGRAM=1
+
+# Telegram
 TELEGRAM_BOT_TOKEN=123456789:ABCDEF...
 TELEGRAM_CHAT_ID=123456789
 TELEGRAM_DISABLE_NOTIFICATION=0
+TELEGRAM_TIMEOUT_SECONDS=120
+TELEGRAM_RETRIES=2
 ```
 
-### Gmail (recomendado)
-- Ative 2FA na conta Google.
-- Gere um App Password e use em `SMTP_PASSWORD`.
-- Mantenha `SMTP_HOST=smtp.gmail.com` e `SMTP_PORT=587`.
+## Comandos para iniciar e testar
 
-### Telegram
-- Crie o bot com o `@BotFather` e copie o token.
-- Descubra o `chat_id` abrindo `https://api.telegram.org/bot<SEU_TOKEN>/getUpdates` apos enviar uma mensagem ao bot.
-- Use esse valor em `TELEGRAM_CHAT_ID`.
+Sempre ative o ambiente virtual antes:
 
-## Uso manual
-Envio sem anexo/midia:
 ```bash
-python send_alert.py --subject "Alerta de Queda" --body "Foi detectada uma queda. Verifique o idoso."
+source .venv/bin/activate
 ```
 
-Envio com foto ou GIF (por exemplo, frame salvo em `capturas_quedas/queda_*.jpg`):
+### 1) Somente Email (sem midia)
+
 ```bash
-python send_alert.py --media /home/guidev/Documentos/inovation-ufla/reconhecimento-queda/capturas_quedas/queda_20260327-085414-741792_1.jpg \
-  --subject "Queda detectada" \
-  --body "O sistema registrou uma queda. Anexo segue o frame da captura."
+ENABLE_EMAIL=1 ENABLE_TELEGRAM=0 python3 send_alert.py \
+  --subject "Alerta de Queda" \
+  --body "Foi detectada uma queda. Verifique imediatamente."
 ```
 
-- O email inclui corpo HTML e versao texto plano.
-- No Telegram, foto usa `sendPhoto` e GIF usa `sendAnimation`.
-- Se a midia nao for imagem/GIF, o arquivo e enviado como documento no Telegram.
+### 2) Somente Telegram (sem midia)
 
-## Integracao com `fall_detection.py`
-- Apos salvar o frame da queda, chame este script em um subprocesso.
-- Exemplo rapido (subprocesso):
+```bash
+ENABLE_EMAIL=0 ENABLE_TELEGRAM=1 python3 send_alert.py \
+  --subject "Alerta de Queda" \
+  --body "Foi detectada uma queda. Verifique imediatamente."
+```
+
+### 3) Email + Telegram juntos (sem midia)
+
+```bash
+ENABLE_EMAIL=1 ENABLE_TELEGRAM=1 python3 send_alert.py \
+  --subject "Alerta de Queda" \
+  --body "Foi detectada uma queda. Verifique imediatamente."
+```
+
+### 4) Somente Email com foto
+
+```bash
+ENABLE_EMAIL=1 ENABLE_TELEGRAM=0 python3 send_alert.py \
+  --media anexos_teste/queda_20260401.jpg \
+  --subject "Alerta de Queda (Foto)" \
+  --body "Foto da queda em anexo."
+```
+
+### 5) Somente Telegram com foto
+
+```bash
+ENABLE_EMAIL=0 ENABLE_TELEGRAM=1 python3 send_alert.py \
+  --media anexos_teste/queda_20260401.jpg \
+  --subject "Alerta de Queda (Foto)" \
+  --body "Foto da queda em anexo."
+```
+
+### 6) Email + Telegram juntos com foto
+
+```bash
+ENABLE_EMAIL=1 ENABLE_TELEGRAM=1 python3 send_alert.py \
+  --media anexos_teste/queda_20260401.jpg \
+  --subject "Alerta de Queda (Foto)" \
+  --body "Foto da queda em anexo."
+```
+
+### 7) Somente Email com video
+
+```bash
+ENABLE_EMAIL=1 ENABLE_TELEGRAM=0 python3 send_alert.py \
+  --media anexos_teste/queda.mp4 \
+  --subject "Alerta de Queda (Video)" \
+  --body "Video da queda em anexo."
+```
+
+### 8) Somente Telegram com video
+
+```bash
+ENABLE_EMAIL=0 ENABLE_TELEGRAM=1 TELEGRAM_TIMEOUT_SECONDS=240 TELEGRAM_RETRIES=2 python3 send_alert.py \
+  --media anexos_teste/queda.mp4 \
+  --subject "Alerta de Queda (Video)" \
+  --body "Video da queda em anexo."
+```
+
+### 9) Email + Telegram juntos com video
+
+```bash
+ENABLE_EMAIL=1 ENABLE_TELEGRAM=1 TELEGRAM_TIMEOUT_SECONDS=240 TELEGRAM_RETRIES=2 python3 send_alert.py \
+  --media anexos_teste/queda.mp4 \
+  --subject "Alerta de Queda (Video)" \
+  --body "Video da queda em anexo."
+```
+
+### 10) Envio em lote (separado) para varias midias
+
+Exemplo enviando uma por vez (separado):
+
+```bash
+for arq in anexos_teste/queda_20260401.jpg anexos_teste/queda_202604012.jpg anexos_teste/queda.mp4; do
+  ENABLE_EMAIL=1 ENABLE_TELEGRAM=0 python3 send_alert.py \
+    --media "$arq" \
+    --subject "Alerta de Queda" \
+    --body "Midia enviada separadamente: $arq"
+done
+```
+
+## Integracao com outro sistema
+
+Se voce detectar a queda em outro projeto, chame o script por subprocesso:
+
 ```python
 import subprocess
+
 subprocess.run([
-    "python", "../notificador-quedas/send_alert.py",
+    "python3", "../notificador-quedas/send_alert.py",
     "--media", snapshot_path,
     "--subject", "Queda detectada",
-    "--body", "Foi detectada uma queda. Verifique o idoso."
+    "--body", "Foi detectada uma queda. Verifique imediatamente.",
 ], check=True)
 ```
-- Garanta que as variaveis de ambiente estejam carregadas antes de executar o detector.
 
-## Observacoes
-- Para Gmail, use App Password em contas com 2FA. Login com senha comum pode falhar.
-- Se quiser enviar so por um canal:
-  - Apenas email: `ENABLE_EMAIL=1` e `ENABLE_TELEGRAM=0`
-  - Apenas Telegram: `ENABLE_EMAIL=0` e `ENABLE_TELEGRAM=1`
+## Troubleshooting rapido
+
+- Email falha autenticacao no Gmail:
+  - Ative 2FA e use App Password em `SMTP_PASSWORD`.
+
+- Telegram retorna 404:
+  - Token invalido ou revogado.
+
+- Telegram com timeout no video:
+  - Aumente `TELEGRAM_TIMEOUT_SECONDS` para 180/240.
+  - Aumente `TELEGRAM_RETRIES` para 2/3.
+
+- Nao enviar em algum canal:
+  - Verifique `ENABLE_EMAIL` e `ENABLE_TELEGRAM`.

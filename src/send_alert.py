@@ -1,16 +1,19 @@
 import argparse
 import json
 import os
+import socket
 import smtplib
 import mimetypes
+import time
 import urllib.parse
+import urllib.error
 import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 
 
-def build_message(subject: str, body: str, sender: str, recipient: str, image_path: Path | None) -> EmailMessage:
-    """Create an email with optional image attachment and HTML version."""
+def build_message(subject: str, body: str, sender: str, recipient: str, media_path: Path | None) -> EmailMessage:
+    """Create an email with optional media attachment and HTML version."""
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender
@@ -22,12 +25,12 @@ def build_message(subject: str, body: str, sender: str, recipient: str, image_pa
     maintype: str | None = None
     subtype: str | None = None
 
-    if image_path:
-        if not image_path.exists():
-            raise FileNotFoundError(f"Imagem nao encontrada: {image_path}")
-        mime_type, _ = mimetypes.guess_type(image_path)
+    if media_path:
+        if not media_path.exists():
+            raise FileNotFoundError(f"Midia nao encontrada: {media_path}")
+        mime_type, _ = mimetypes.guess_type(media_path)
         maintype, subtype = (mime_type or "application/octet-stream").split("/", maxsplit=1)
-        image_bytes = image_path.read_bytes()
+        image_bytes = media_path.read_bytes()
 
         if maintype == "image":
             inline_image_html = f"""
@@ -103,10 +106,10 @@ def build_message(subject: str, body: str, sender: str, recipient: str, image_pa
 
     if image_bytes and maintype == "image" and subtype:
         html_part = msg.get_payload()[-1]
-        html_part.add_related(image_bytes, maintype=maintype, subtype=subtype, cid=f"<{inline_cid}>", filename=image_path.name)
+        html_part.add_related(image_bytes, maintype=maintype, subtype=subtype, cid=f"<{inline_cid}>", filename=media_path.name)
 
     if image_bytes and maintype and subtype:
-        msg.add_attachment(image_bytes, maintype=maintype, subtype=subtype, filename=image_path.name if image_path else None)
+        msg.add_attachment(image_bytes, maintype=maintype, subtype=subtype, filename=media_path.name if media_path else None)
     return msg
 
 
@@ -169,20 +172,51 @@ def build_multipart_form_data(fields: dict[str, str], files: list[tuple[str, str
     return b"".join(parts), boundary
 
 
-def telegram_api_request(bot_token: str, method: str, body: bytes, content_type: str) -> dict:
+def telegram_api_request(
+    bot_token: str,
+    method: str,
+    body: bytes,
+    content_type: str,
+    timeout_seconds: int,
+    retries: int,
+) -> dict:
     url = f"https://api.telegram.org/bot{bot_token}/{method}"
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": content_type},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=20) as response:
-        payload = response.read().decode("utf-8")
-    data = json.loads(payload)
-    if not data.get("ok", False):
-        raise RuntimeError(f"Falha no Telegram ({method}): {data.get('description', 'erro desconhecido')}")
-    return data
+    last_error: Exception | None = None
+
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": content_type},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as response:
+                payload = response.read().decode("utf-8")
+            data = json.loads(payload)
+            if not data.get("ok", False):
+                raise RuntimeError(f"Falha no Telegram ({method}): {data.get('description', 'erro desconhecido')}")
+            return data
+        except urllib.error.HTTPError as exc:
+            error_payload = ""
+            try:
+                raw = exc.read().decode("utf-8")
+                parsed = json.loads(raw)
+                error_payload = parsed.get("description", raw)
+            except Exception:
+                error_payload = str(exc)
+            raise RuntimeError(f"Falha HTTP no Telegram ({method}): {error_payload}") from exc
+        except (TimeoutError, socket.timeout, urllib.error.URLError) as exc:
+            last_error = exc
+            if attempt < retries:
+                time.sleep(2 * (attempt + 1))
+                continue
+            break
+
+    raise RuntimeError(
+        f"Timeout/rede ao enviar para Telegram ({method}) apos {retries + 1} tentativa(s). "
+        "Aumente TELEGRAM_TIMEOUT_SECONDS ou verifique a conexao."
+    ) from last_error
 
 
 def send_telegram_alert(
@@ -192,6 +226,8 @@ def send_telegram_alert(
     body: str,
     media_path: Path | None,
     disable_notification: bool,
+    timeout_seconds: int,
+    retries: int,
 ) -> None:
     caption = f"{subject}\n\n{body}".strip()
 
@@ -203,7 +239,14 @@ def send_telegram_alert(
                 "disable_notification": "true" if disable_notification else "false",
             }
         ).encode("utf-8")
-        telegram_api_request(bot_token, "sendMessage", form, "application/x-www-form-urlencoded")
+        telegram_api_request(
+            bot_token,
+            "sendMessage",
+            form,
+            "application/x-www-form-urlencoded",
+            timeout_seconds,
+            retries,
+        )
         return
 
     if not media_path.exists():
@@ -217,6 +260,9 @@ def send_telegram_alert(
     if extension == ".gif":
         method = "sendAnimation"
         file_field = "animation"
+    elif content_type.startswith("video/"):
+        method = "sendVideo"
+        file_field = "video"
     elif content_type.startswith("image/"):
         method = "sendPhoto"
         file_field = "photo"
@@ -224,15 +270,28 @@ def send_telegram_alert(
         method = "sendDocument"
         file_field = "document"
 
+    # Caption de midia no Telegram costuma ter limite menor que mensagens comuns.
+    caption_media = caption[:1024]
+    fields = {
+        "chat_id": chat_id,
+        "caption": caption_media,
+        "disable_notification": "true" if disable_notification else "false",
+    }
+    if method == "sendVideo":
+        fields["supports_streaming"] = "true"
+
     multipart_body, boundary = build_multipart_form_data(
-        fields={
-            "chat_id": chat_id,
-            "caption": caption,
-            "disable_notification": "true" if disable_notification else "false",
-        },
+        fields=fields,
         files=[(file_field, media_path.name, content_type, media_bytes)],
     )
-    telegram_api_request(bot_token, method, multipart_body, f"multipart/form-data; boundary={boundary}")
+    telegram_api_request(
+        bot_token,
+        method,
+        multipart_body,
+        f"multipart/form-data; boundary={boundary}",
+        timeout_seconds,
+        retries,
+    )
 
 
 def main() -> None:
@@ -252,8 +311,8 @@ def main() -> None:
             value = value.strip('"').strip("'")
             os.environ.setdefault(key, value)
 
-    parser = argparse.ArgumentParser(description="Envia alerta de queda por email (Gmail/SMTP) e Telegram, com opcional de foto/GIF.")
-    parser.add_argument("--media", "--image", dest="media", type=Path, help="Caminho de foto ou GIF da queda", required=False)
+    parser = argparse.ArgumentParser(description="Envia alerta de queda por email (Gmail/SMTP) e Telegram, com opcional de foto, GIF ou video.")
+    parser.add_argument("--media", "--image", dest="media", type=Path, help="Caminho de foto, GIF ou video da queda", required=False)
     parser.add_argument("--subject", type=str, default="Alerta de Queda Detectada")
     parser.add_argument("--body", type=str, default="Foi detectada uma queda. Verifique o idoso imediatamente.")
     args = parser.parse_args()
@@ -271,7 +330,14 @@ def main() -> None:
     telegram_bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
     telegram_chat_id = os.environ.get("TELEGRAM_CHAT_ID")
     telegram_disable_notification = os.environ.get("TELEGRAM_DISABLE_NOTIFICATION", "0") == "1"
+    telegram_timeout_seconds = int(os.environ.get("TELEGRAM_TIMEOUT_SECONDS", "120"))
+    telegram_retries = int(os.environ.get("TELEGRAM_RETRIES", "2"))
     enable_telegram = os.environ.get("ENABLE_TELEGRAM", "1") == "1"
+
+    if telegram_timeout_seconds < 10:
+        telegram_timeout_seconds = 10
+    if telegram_retries < 0:
+        telegram_retries = 0
 
     sent_any = False
 
@@ -298,6 +364,8 @@ def main() -> None:
             body=args.body,
             media_path=args.media,
             disable_notification=telegram_disable_notification,
+            timeout_seconds=telegram_timeout_seconds,
+            retries=telegram_retries,
         )
         sent_any = True
         if args.media:

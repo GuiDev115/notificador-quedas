@@ -26,6 +26,10 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .cache/
+.mp4
+.jpg
+.jpeg
+.png
 
 # Editors / OS
 .vscode/
